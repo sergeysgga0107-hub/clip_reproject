@@ -1,4 +1,3 @@
-
 name: CI for QGIS Plugin clip_reproject
 
 on:
@@ -25,3 +24,26 @@ jobs:
 
       - name: Check formatting
         run: ruff format --check .
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests with coverage
+        run: pytest --cov=processor --cov-report=term-missing --cov-report=html --cov-fail-under=70
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: htmlcov/
