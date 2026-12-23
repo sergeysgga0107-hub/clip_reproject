@@ -24,32 +24,36 @@
 
 import os
 
-from qgis.core import (
-    QgsCoordinateReferenceSystem,
-    QgsExpression,
-    QgsFeatureRequest,
-    QgsVectorLayer,
-    QgsWkbTypes,
-)
 from qgis.PyQt import QtWidgets, uic
+from qgis.PyQt.QtCore import QTimer
+from qgis.PyQt.QtGui import QIntValidator
+from .processor import Processor
 
 FORM_CLASS, _ = uic.loadUiType(
-    os.path.join(os.path.dirname(__file__), "clip_reproject_dialog_base.ui"),
-    from_imports=True,
-    import_from="clip_reproject",
-)
-
+    os.path.join(os.path.dirname(__file__), "clip_reproject_dialog_base.ui"))
 
 class ClipReprojectDialog(QtWidgets.QDialog, FORM_CLASS):
-    """Диалог ввода и проверки параметров плагина."""
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setupUi(self)
+        self.target_epsg.setValidator(QIntValidator(1, 2147483647, self))
+        self.show_results = QtWidgets.QCheckBox("Отобразить результаты на карте", self)
+        self.show_results.setChecked(True)
+        self.validation_status = QtWidgets.QLabel(self)
+        self.validation_status.setWordWrap(True)
+        self.layout().insertWidget(self.layout().count()-1, self.show_results)
+        self.layout().insertWidget(self.layout().count()-1, self.validation_status)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(400)
+        self.timer.timeout.connect(self.refresh_validation)
+        for widget in (self.osm_path, self.adm_shp, self.result_path):
+            widget.fileChanged.connect(self.schedule_validation)
+        for widget in (self.field_name, self.field_value, self.target_epsg):
+            widget.textChanged.connect(self.schedule_validation)
+        self.schedule_validation()
 
     def get_params(self):
-        """Получить параметры из полей формы."""
-
         return {
             "osm_dir": self.osm_path.filePath().strip(),
             "boundary_path": self.adm_shp.filePath().strip(),
@@ -57,93 +61,37 @@ class ClipReprojectDialog(QtWidgets.QDialog, FORM_CLASS):
             "field_value": self.field_value.text().strip(),
             "epsg": self.target_epsg.text().strip(),
             "result_dir": self.result_path.filePath().strip(),
+            "show_results": self.show_results.isChecked(),
         }
 
+    def schedule_validation(self, *_):
+        self.button_box.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(False)
+        self.validation_status.setText("Проверка данных…")
+        self.timer.start()
+
     def validate_inputs(self):
-        """Проверить корректность введённых данных."""
-
-        params = self.get_params()
-
-        # Проверка папки исходных слоёв
-        if not os.path.isdir(params["osm_dir"]):
-            raise ValueError("Укажите существующую папку со слоями OSM.")
-
-        # Проверка административного файла
-        boundary_path = params["boundary_path"]
-
-        if not os.path.isfile(boundary_path):
-            raise ValueError("Файл административных границ не найден.")
-
-        if not boundary_path.lower().endswith((".shp", ".gpkg")):
-            raise ValueError("Файл границ должен иметь формат SHP или GPKG.")
-
-        # Проверка выходной папки
-        if not os.path.isdir(params["result_dir"]):
-            raise ValueError("Укажите существующую папку результатов.")
-
-        # Проверка полей
-        if not params["field_name"]:
-            raise ValueError("Введите имя атрибутивного поля.")
-
-        if not params["field_value"]:
-            raise ValueError("Введите значение атрибута территории.")
-
-        # Проверка EPSG
-        epsg = params["epsg"].upper()
-        epsg = epsg.removeprefix("EPSG:").strip()
-
-        if not epsg.isdigit():
-            raise ValueError("EPSG-код должен содержать только цифры.")
-
-        crs = QgsCoordinateReferenceSystem("EPSG:" + epsg)
-
-        if not crs.isValid():
-            raise ValueError("Указанная система координат не существует.")
-
-        crs_name = crs.description().upper()
-
-        if crs.isGeographic() or not ("GSK-2011" in crs_name or "ГСК-2011" in crs_name):
-            raise ValueError("Выберите проекционную систему ГСК-2011.")
-
-        # Проверка административного слоя
-        boundary = QgsVectorLayer(boundary_path, "Проверка административных границ", "ogr")
-
-        if not boundary.isValid():
-            raise ValueError("Не удалось открыть административный слой.")
-
-        if boundary.geometryType() != QgsWkbTypes.PolygonGeometry:
-            raise ValueError("Административная граница должна быть полигоном.")
-
-        if not boundary.crs().isValid():
-            raise ValueError("У административного слоя не определена СК.")
-
-        if boundary.fields().indexFromName(params["field_name"]) == -1:
-            raise ValueError("В административном слое отсутствует поле: " + params["field_name"])
-
-        # Проверка значения атрибута
-        expression = (
-            "to_string("
-            + QgsExpression.quotedColumnRef(params["field_name"])
-            + ") = "
-            + QgsExpression.quotedString(params["field_value"])
-        )
-
-        request = QgsFeatureRequest().setFilterExpression(expression)
-        request.setLimit(1)
-
-        if next(boundary.getFeatures(request), None) is None:
-            raise ValueError("Территория с указанным значением атрибута не найдена.")
-
+        Processor().validate_params(self.get_params())
         return True
 
-    def accept(self):
-        """Не закрывать окно при ошибке ввода."""
-
+    def refresh_validation(self):
         try:
             self.validate_inputs()
-
         except ValueError as error:
-            QtWidgets.QMessageBox.warning(self, "Ошибка ввода данных", str(error))
-            return
+            self.validation_status.setText(str(error))
+            valid = False
+        except Exception:
+            import traceback
+            from qgis.core import Qgis
+            Processor.log(traceback.format_exc(), Qgis.Critical)
+            self.validation_status.setText("Ошибка проверки. Подробности в журнале ClipReproject.")
+            valid = False
+        else:
+            self.validation_status.setText("Данные проверены. Можно запускать обработку.")
+            valid = True
+        self.button_box.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(valid)
+        return valid
 
-        super().accept()
+    def accept(self):
+        self.timer.stop()
+        if self.refresh_validation():
+            super().accept()

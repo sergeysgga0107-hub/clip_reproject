@@ -191,30 +191,35 @@ class ClipReproject:
         if not self.dlg.exec_():
             return
 
-        # Получаем параметры из интерфейса
-        params = {
-            "osm_dir": self.dlg.osm_path.filePath().strip(),
-            "boundary_path": self.dlg.adm_shp.filePath().strip(),
-            "field_name": self.dlg.field_name.text().strip(),
-            "field_value": self.dlg.field_value.text().strip(),
-            "epsg": self.dlg.target_epsg.text().strip(),
-            "result_dir": self.dlg.result_path.filePath().strip(),
-        }
+        params = self.dlg.get_params()
+        from qgis.core import QgsProcessingFeedback, Qgis
+        from qgis.PyQt.QtCore import Qt, QEventLoop
+        from qgis.PyQt.QtWidgets import QProgressDialog, QApplication
+        import traceback
 
-        # Вызываем обработчик данных
+        progress = QProgressDialog("Подготовка обработки", "", 0, 100, self.iface.mainWindow())
+        progress.setWindowTitle("ClipReproject — обработка")
+        progress.setCancelButton(None)
+        progress.setWindowModality(Qt.ApplicationModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.show()
+        feedback = QgsProcessingFeedback()
+        def update_progress(value):
+            progress.setValue(int(value))
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        feedback.progressChanged.connect(update_progress)
         try:
-            processor = Processor()
-            result = processor.process(params)
-
-            QMessageBox.information(
-                self.dlg,
-                "Обработка завершена",
-                (
-                    f"Сохранено слоёв: {result['saved_count']}\n"
-                    f"Система координат: {result['crs_name']}\n"
-                    f"Результаты:\n{result['output_dir']}"
-                ),
-            )
-
+            result = Processor().process(params, feedback=feedback)
         except Exception as error:
-            QMessageBox.critical(self.dlg, "Ошибка обработки", str(error))
+            Processor.log(traceback.format_exc(), Qgis.Critical)
+            progress.close()
+            detail = str(error).splitlines()[0][:250]
+            QMessageBox.critical(self.dlg, "Ошибка обработки",
+                                 detail + "\nПодробности: журнал QGIS → ClipReproject.")
+        else:
+            progress.close()
+            QMessageBox.information(self.dlg, "Обработка завершена",
+                f"Сохранено слоёв: {result['saved_count']}\nРезультаты: {result['output_dir']}")
+        finally:
+            progress.close()

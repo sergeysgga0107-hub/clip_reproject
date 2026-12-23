@@ -2,12 +2,13 @@
 """
 ClipReproject — модуль обработки геоданных.
 
-Практическая работа №2.
+Практическая работа №3.
 Обработка ошибок, журналирование и прогресс выполнения.
 """
 
 import os
 import tempfile
+import traceback
 
 from qgis import processing
 from qgis.core import (
@@ -17,6 +18,7 @@ from qgis.core import (
     QgsFeatureRequest,
     QgsMessageLog,
     QgsProcessingFeedback,
+    QgsProcessingMultiStepFeedback,
     QgsProject,
     QgsProviderRegistry,
     QgsVectorLayer,
@@ -34,66 +36,20 @@ class Processor:
         """Записать сообщение в журнал QGIS."""
         QgsMessageLog.logMessage(message, cls.LOG_TAG, level)
 
-    def process(self, params):
+    def process(self, params, feedback=None):
         """Выполнить выбор, обрезку и перепроецирование."""
 
-        feedback = QgsProcessingFeedback()
+        feedback = feedback if feedback is not None else QgsProcessingFeedback()
         output_dir = None
         saved_count = 0
 
         try:
             self.log("Начало обработки данных OSM.")
 
-            osm_dir = str(params["osm_dir"]).strip()
-            boundary_path = str(params["boundary_path"]).strip()
-            field_name = str(params["field_name"]).strip()
-            field_value = str(params["field_value"]).strip()
-            epsg = str(params["epsg"]).strip()
+            boundary, mask, layers, target_crs = self.validate_params(params)
             result_dir = str(params["result_dir"]).strip()
-
-            # Проверяем входные данные
-            if not os.path.isdir(osm_dir):
-                raise ValueError("Папка исходных слоёв не существует.")
-
-            if not os.path.isfile(boundary_path):
-                raise ValueError("Файл границ не существует.")
-
-            if not os.path.isdir(result_dir):
-                raise ValueError("Папка результатов не существует.")
-
-            if not field_name or not field_value:
-                raise ValueError("Не указаны поле или значение атрибута.")
-
-            epsg = epsg.upper().removeprefix("EPSG:").strip()
-
-            if not epsg.isdigit():
-                raise ValueError("Неверный EPSG-код.")
-
-            target_crs = QgsCoordinateReferenceSystem("EPSG:" + epsg)
-
-            if not target_crs.isValid():
-                raise ValueError("Целевая система координат не найдена.")
-
-            crs_name = target_crs.description().upper()
-
-            if target_crs.isGeographic() or not ("GSK-2011" in crs_name or "ГСК-2011" in crs_name):
-                raise ValueError("Требуется проекционная система ГСК-2011.")
-
-            # Загружаем границы
-            feedback.setProgressText("Загрузка административных границ")
-
-            boundary = self.load_boundary(boundary_path)
-
-            # Выбираем территорию
-            mask = self.select_territory(boundary, field_name, field_value)
-
-            self.log(f"Выбрана территория: {field_name} = {field_value}")
-
-            # Загружаем входные слои
-            layers = self.load_input_layers(osm_dir, boundary_path, boundary)
-
             total = len(layers)
-
+            steps = QgsProcessingMultiStepFeedback(total * 2, feedback)
             self.log(f"Найдено входных слоёв: {total}")
 
             # Создаём папку результатов
@@ -103,7 +59,7 @@ class Processor:
             for index, layer in enumerate(layers, start=1):
                 progress_before = int((index - 1) / total * 100)
 
-                feedback.setProgress(progress_before)
+                steps.setCurrentStep((index - 1) * 2)
 
                 message = f"Обработка {index}/{total}: {layer.name()}"
 
@@ -112,9 +68,10 @@ class Processor:
 
                 output_path = os.path.join(output_dir, f"layer_{index:03d}_gsk2011.gpkg")
 
-                result_layer = self.process_layer(layer, mask, target_crs, output_path, feedback)
+                result_layer = self.process_layer(layer, mask, target_crs, output_path, steps, (index - 1) * 2)
 
-                QgsProject.instance().addMapLayer(result_layer)
+                if params.get("show_results", True):
+                    QgsProject.instance().addMapLayer(result_layer)
 
                 saved_count += 1
 
@@ -140,11 +97,53 @@ class Processor:
             if output_dir:
                 message += f"\nПапка частичных результатов:\n{output_dir}"
 
-            self.log(message, Qgis.Critical)
+            self.log(message + "\n" + traceback.format_exc(), Qgis.Critical)
 
             feedback.reportError(message, fatalError=True)
 
             raise RuntimeError(message) from error
+
+    def validate_params(self, params):
+        """Единая проверка формы и повторная проверка перед обработкой."""
+        osm_dir = str(params.get("osm_dir", "")).strip()
+        boundary_path = str(params.get("boundary_path", "")).strip()
+        result_dir = str(params.get("result_dir", "")).strip()
+        if not os.path.isdir(osm_dir):
+            raise ValueError("Укажите существующую папку OSM.")
+        if not any(n.lower().endswith(".shp") and os.path.isfile(os.path.join(osm_dir, n))
+                   for n in os.listdir(osm_dir)):
+            raise ValueError("В папке OSM должен быть хотя бы один файл SHP.")
+        if not os.path.isfile(boundary_path):
+            raise ValueError("Файл административных границ не найден.")
+        field = str(params.get("field_name", "")).strip()
+        value = str(params.get("field_value", "")).strip()
+        if not field or not value:
+            raise ValueError("Заполните имя поля и значение атрибута.")
+        try:
+            epsg = int(str(params.get("epsg", "")).strip())
+        except (ValueError, TypeError):
+            raise ValueError("EPSG должен быть целым числом, например 20909.")
+        if not 0 < epsg <= 2147483647:
+            raise ValueError("EPSG должен быть положительным целым числом.")
+        crs = QgsCoordinateReferenceSystem.fromEpsgId(epsg)
+        if not crs.isValid():
+            raise ValueError("Система координат с таким EPSG не существует.")
+        name = crs.description().upper()
+        if crs.isGeographic() or not ("GSK-2011" in name or "ГСК-2011" in name):
+            raise ValueError("Выберите проекционную систему ГСК-2011.")
+        boundary = self.load_boundary(boundary_path)
+        mask = self.select_territory(boundary, field, value)
+        layers = self.load_input_layers(osm_dir, boundary_path, boundary)
+        if not result_dir:
+            raise ValueError("Укажите папку результатов.")
+        try:
+            os.makedirs(result_dir, exist_ok=True)
+            with tempfile.TemporaryFile(dir=result_dir) as probe:
+                probe.write(b"write-test")
+                probe.flush()
+        except OSError as error:
+            raise ValueError("Не удалось создать папку результатов или записать в неё файл.") from error
+        return boundary, mask, layers, crs
 
     @staticmethod
     def load_boundary(boundary_path):
@@ -179,8 +178,8 @@ class Processor:
 
         boundary.selectByExpression(expression)
 
-        if boundary.selectedFeatureCount() == 0:
-            raise ValueError("Территория с указанным атрибутом не найдена.")
+        if boundary.selectedFeatureCount() != 1:
+            raise ValueError(f"Должна быть выбрана ровно одна территория. Найдено: {boundary.selectedFeatureCount()}.")
 
         request = QgsFeatureRequest().setFilterFids(boundary.selectedFeatureIds())
 
@@ -246,7 +245,7 @@ class Processor:
         return layers
 
     @staticmethod
-    def process_layer(layer, mask, target_crs, output_path, feedback):
+    def process_layer(layer, mask, target_crs, output_path, feedback, step=0):
         """Обрезать, перепроецировать и сохранить слой."""
 
         try:
@@ -266,6 +265,7 @@ class Processor:
             raise RuntimeError(f"Ошибка обрезки слоя {layer.name()}: {error}") from error
 
         try:
+            feedback.setCurrentStep(step + 1)
             feedback.setProgressText("Перепроецирование: " + layer.name())
 
             processing.run(

@@ -6,7 +6,7 @@
 name=Подготовка данных OSM
 qgisMinimumVersion=3.44
 description=Обрезка слоёв OSM по границе территории и перевод в ГСК-2011
-version=0.1
+version=0.3.0
 author=Makarov Sergey
 email=msd20.05@mail.ru
 
