@@ -192,10 +192,11 @@ class ClipReproject:
             return
 
         params = self.dlg.get_params()
-        from qgis.core import QgsProcessingFeedback, Qgis
-        from qgis.PyQt.QtCore import Qt, QEventLoop
-        from qgis.PyQt.QtWidgets import QProgressDialog, QApplication
         import traceback
+
+        from qgis.core import Qgis, QgsProcessingFeedback
+        from qgis.PyQt.QtCore import QEventLoop, Qt
+        from qgis.PyQt.QtWidgets import QApplication, QProgressDialog
 
         progress = QProgressDialog("Подготовка обработки", "", 0, 100, self.iface.mainWindow())
         progress.setWindowTitle("ClipReproject — обработка")
@@ -205,9 +206,11 @@ class ClipReproject:
         progress.setAutoClose(False)
         progress.show()
         feedback = QgsProcessingFeedback()
+
         def update_progress(value):
             progress.setValue(int(value))
             QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+
         feedback.progressChanged.connect(update_progress)
         try:
             result = Processor().process(params, feedback=feedback)
@@ -215,11 +218,15 @@ class ClipReproject:
             Processor.log(traceback.format_exc(), Qgis.Critical)
             progress.close()
             detail = str(error).splitlines()[0][:250]
-            QMessageBox.critical(self.dlg, "Ошибка обработки",
-                                 detail + "\nПодробности: журнал QGIS → ClipReproject.")
+            QMessageBox.critical(
+                self.dlg, "Ошибка обработки", detail + "\nПодробности: журнал QGIS → ClipReproject."
+            )
         else:
             progress.close()
-            QMessageBox.information(self.dlg, "Обработка завершена",
-                f"Сохранено слоёв: {result['saved_count']}\nРезультаты: {result['output_dir']}")
+            QMessageBox.information(
+                self.dlg,
+                "Обработка завершена",
+                f"Сохранено слоёв: {result['saved_count']}\nРезультаты: {result['output_dir']}",
+            )
         finally:
             progress.close()

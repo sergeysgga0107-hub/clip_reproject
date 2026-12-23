@@ -68,7 +68,9 @@ class Processor:
 
                 output_path = os.path.join(output_dir, f"layer_{index:03d}_gsk2011.gpkg")
 
-                result_layer = self.process_layer(layer, mask, target_crs, output_path, steps, (index - 1) * 2)
+                result_layer = self.process_layer(
+                    layer, mask, target_crs, output_path, steps, (index - 1) * 2
+                )
 
                 if params.get("show_results", True):
                     QgsProject.instance().addMapLayer(result_layer)
@@ -110,8 +112,10 @@ class Processor:
         result_dir = str(params.get("result_dir", "")).strip()
         if not os.path.isdir(osm_dir):
             raise ValueError("Укажите существующую папку OSM.")
-        if not any(n.lower().endswith(".shp") and os.path.isfile(os.path.join(osm_dir, n))
-                   for n in os.listdir(osm_dir)):
+        if not any(
+            n.lower().endswith(".shp") and os.path.isfile(os.path.join(osm_dir, n))
+            for n in os.listdir(osm_dir)
+        ):
             raise ValueError("В папке OSM должен быть хотя бы один файл SHP.")
         if not os.path.isfile(boundary_path):
             raise ValueError("Файл административных границ не найден.")
@@ -121,8 +125,8 @@ class Processor:
             raise ValueError("Заполните имя поля и значение атрибута.")
         try:
             epsg = int(str(params.get("epsg", "")).strip())
-        except (ValueError, TypeError):
-            raise ValueError("EPSG должен быть целым числом, например 20909.")
+        except (ValueError, TypeError) as error:
+            raise ValueError("EPSG должен быть целым числом, например 20909.") from error
         if not 0 < epsg <= 2147483647:
             raise ValueError("EPSG должен быть положительным целым числом.")
         crs = QgsCoordinateReferenceSystem.fromEpsgId(epsg)
@@ -142,7 +146,9 @@ class Processor:
                 probe.write(b"write-test")
                 probe.flush()
         except OSError as error:
-            raise ValueError("Не удалось создать папку результатов или записать в неё файл.") from error
+            raise ValueError(
+                "Не удалось создать папку результатов или записать в неё файл."
+            ) from error
         return boundary, mask, layers, crs
 
     @staticmethod
@@ -179,7 +185,10 @@ class Processor:
         boundary.selectByExpression(expression)
 
         if boundary.selectedFeatureCount() != 1:
-            raise ValueError(f"Должна быть выбрана ровно одна территория. Найдено: {boundary.selectedFeatureCount()}.")
+            raise ValueError(
+                "Должна быть выбрана ровно одна территория. "
+                f"Найдено: {boundary.selectedFeatureCount()}."
+            )
 
         request = QgsFeatureRequest().setFilterFids(boundary.selectedFeatureIds())
 

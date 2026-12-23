@@ -27,10 +27,13 @@ import os
 from qgis.PyQt import QtWidgets, uic
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtGui import QIntValidator
+
 from .processor import Processor
 
 FORM_CLASS, _ = uic.loadUiType(
-    os.path.join(os.path.dirname(__file__), "clip_reproject_dialog_base.ui"))
+    os.path.join(os.path.dirname(__file__), "clip_reproject_dialog_base.ui")
+)
+
 
 class ClipReprojectDialog(QtWidgets.QDialog, FORM_CLASS):
     def __init__(self, parent=None):
@@ -41,8 +44,8 @@ class ClipReprojectDialog(QtWidgets.QDialog, FORM_CLASS):
         self.show_results.setChecked(True)
         self.validation_status = QtWidgets.QLabel(self)
         self.validation_status.setWordWrap(True)
-        self.layout().insertWidget(self.layout().count()-1, self.show_results)
-        self.layout().insertWidget(self.layout().count()-1, self.validation_status)
+        self.layout().insertWidget(self.layout().count() - 1, self.show_results)
+        self.layout().insertWidget(self.layout().count() - 1, self.validation_status)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(400)
@@ -81,7 +84,9 @@ class ClipReprojectDialog(QtWidgets.QDialog, FORM_CLASS):
             valid = False
         except Exception:
             import traceback
+
             from qgis.core import Qgis
+
             Processor.log(traceback.format_exc(), Qgis.Critical)
             self.validation_status.setText("Ошибка проверки. Подробности в журнале ClipReproject.")
             valid = False
