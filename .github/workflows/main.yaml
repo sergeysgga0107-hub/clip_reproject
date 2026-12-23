@@ -47,3 +47,23 @@ jobs:
         with:
           name: coverage-report
           path: htmlcov/
+
+  package:
+    name: Build plugin ZIP
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build ZIP
+        run: python scripts/build_zip.py
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-zip
+          path: dist/*.zip

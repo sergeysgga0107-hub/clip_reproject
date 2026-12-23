@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""
-ClipReproject — модуль обработки геоданных.
+"""ClipReproject — модуль обработки геоданных.
 
-Практическая работа №3.
-Обработка ошибок, журналирование и прогресс выполнения.
+Валидация, геообработка, обработка ошибок,
+журналирование и отображение прогресса.
 """
 
 import os
@@ -27,18 +26,34 @@ from qgis.core import (
 
 
 class Processor:
-    """Геообработка без зависимости от диалогового окна."""
+    """Обрабатывает пространственные данные независимо от интерфейса."""
 
     LOG_TAG = "ClipReproject"
 
     @classmethod
     def log(cls, message, level=Qgis.Info):
-        """Записать сообщение в журнал QGIS."""
+        """Записывает сообщение в журнал QGIS.
+
+        Args:
+            message: Текст сообщения.
+            level: Уровень важности сообщения.
+        """
         QgsMessageLog.logMessage(message, cls.LOG_TAG, level)
 
     def process(self, params, feedback=None):
-        """Выполнить выбор, обрезку и перепроецирование."""
+        """Выполняет выбор территории, обрезку и перепроецирование.
 
+        Args:
+            params: Словарь входных параметров обработки.
+            feedback: Объект обратной связи для отображения прогресса.
+
+        Returns:
+            Словарь с количеством сохранённых слоёв, каталогом
+            результатов и названием целевой системы координат.
+
+        Raises:
+            RuntimeError: При ошибке проверки или обработки данных.
+        """
         feedback = feedback if feedback is not None else QgsProcessingFeedback()
         output_dir = None
         saved_count = 0
@@ -52,10 +67,8 @@ class Processor:
             steps = QgsProcessingMultiStepFeedback(total * 2, feedback)
             self.log(f"Найдено входных слоёв: {total}")
 
-            # Создаём папку результатов
             output_dir = tempfile.mkdtemp(prefix="result_", dir=result_dir)
 
-            # Обрабатываем слои
             for index, layer in enumerate(layers, start=1):
                 progress_before = int((index - 1) / total * 100)
 
@@ -106,7 +119,18 @@ class Processor:
             raise RuntimeError(message) from error
 
     def validate_params(self, params):
-        """Единая проверка формы и повторная проверка перед обработкой."""
+        """Проверяет входные параметры перед обработкой.
+
+        Args:
+            params: Словарь путей, атрибутов и кода EPSG.
+
+        Returns:
+            Административный слой, выбранную территорию,
+            список входных слоёв и целевую систему координат.
+
+        Raises:
+            ValueError: Если параметры обработки некорректны.
+        """
         osm_dir = str(params.get("osm_dir", "")).strip()
         boundary_path = str(params.get("boundary_path", "")).strip()
         result_dir = str(params.get("result_dir", "")).strip()
@@ -153,8 +177,18 @@ class Processor:
 
     @staticmethod
     def load_boundary(boundary_path):
-        """Загрузить административные границы."""
+        """Загружает слой административных границ.
 
+        Args:
+            boundary_path: Путь к файлу административных границ.
+
+        Returns:
+            Валидный полигональный векторный слой.
+
+        Raises:
+            ValueError: Если слой не открывается, имеет неподходящую
+                геометрию или неопределённую систему координат.
+        """
         layer = QgsVectorLayer(boundary_path, "Граница территории", "ogr")
 
         if not layer.isValid():
@@ -170,8 +204,20 @@ class Processor:
 
     @staticmethod
     def select_territory(boundary, field_name, field_value):
-        """Найти территорию по значению атрибута."""
+        """Выбирает административную территорию по атрибуту.
 
+        Args:
+            boundary: Слой административных границ.
+            field_name: Название атрибутивного поля.
+            field_value: Искомое значение атрибута.
+
+        Returns:
+            Векторный слой с выбранной территорией.
+
+        Raises:
+            ValueError: Если поле отсутствует или выбрано
+                не ровно одно пространственное представление территории.
+        """
         if boundary.fields().indexFromName(field_name) == -1:
             raise ValueError("Поле не найдено: " + field_name)
 
@@ -196,8 +242,20 @@ class Processor:
 
     @staticmethod
     def load_input_layers(osm_dir, boundary_path, boundary):
-        """Загрузить все входные SHP и слои GPKG."""
+        """Загружает входные векторные слои SHP и GeoPackage.
 
+        Args:
+            osm_dir: Каталог исходных данных OSM.
+            boundary_path: Путь к файлу административных границ.
+            boundary: Слой административной границы.
+
+        Returns:
+            Список подходящих векторных слоёв.
+
+        Raises:
+            ValueError: Если слои не открываются, имеют другую
+                систему координат или не содержат необходимых геометрий.
+        """
         layers = []
         registry = QgsProviderRegistry.instance()
 
@@ -255,8 +313,23 @@ class Processor:
 
     @staticmethod
     def process_layer(layer, mask, target_crs, output_path, feedback, step=0):
-        """Обрезать, перепроецировать и сохранить слой."""
+        """Обрезает слой и перепроецирует результат в целевую CRS.
 
+        Args:
+            layer: Исходный векторный слой.
+            mask: Полигон выбранной территории для обрезки.
+            target_crs: Целевая система координат ГСК-2011.
+            output_path: Путь сохранения итогового слоя.
+            feedback: Объект обратной связи для прогресс-бара.
+            step: Начальный номер шага обработки.
+
+        Returns:
+            Перепроецированный векторный слой.
+
+        Raises:
+            RuntimeError: При ошибке обрезки, перепроецирования
+                или открытия результирующего слоя.
+        """
         try:
             feedback.setProgressText("Обрезка: " + layer.name())
 
